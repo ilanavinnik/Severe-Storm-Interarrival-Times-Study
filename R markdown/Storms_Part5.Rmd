@@ -1,0 +1,283 @@
+---
+title: "Severe Storm Analysis Part 5"
+author: "Ilana Vinnik"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, warning=FALSE, message=FALSE}
+# Load necessary libraries
+library(knitr)
+library(data.table)
+library(kableExtra)
+library(readr)
+library(ltmix)
+library(ggplot2)
+library(fitdistrplus)
+library(nortest)
+library(goftest)
+library(MASS)
+library(survival)
+#help(ltmix)
+library(gridExtra)
+library(dplyr)
+library(survival)
+library(ggsurvfit)
+library(gtsummary)
+library(cardx)
+library( cowplot)
+```
+
+```{r}
+#Change path here
+file_path <- "/Users/Ilana/Desktop/untitled folder/STA 677/Severe_Storms/Work in R/events-US-1980-2024.csv"
+storm_data <- fread(file_path, sep = ",", fill = TRUE, header = TRUE, skip = 2)
+
+```
+
+
+```{r}
+set.seed(123)
+storm_data$Year <- as.numeric(substr(storm_data$`Begin Date`, 1, 4))
+storm_data$`Begin Date` <- as.Date(as.character(storm_data$`Begin Date`), format = "%Y%m%d")
+storm_data$`End Date` <- as.Date(as.character(storm_data$`End Date`), format = "%Y%m%d")
+
+# Calculate the inter-event duration
+storm_data <- storm_data[order(`Begin Date`)]  # Sort by Begin Date
+storm_data[, `Time` := c(NA, as.numeric(difftime(`Begin Date`[-1], `End Date`[-.N], units = "days") + 1))]
+x <- na.omit(storm_data$Time)
+```
+
+
+# 5.2 Proposed Modeling [G-component finite mixture models]
+
+
+### Lognormal Lognormal
+```{r}
+LL_fit <- ltmm(x, G = 2, distributions = c('lognormal','lognormal'), trunc = NULL)
+summary(LL_fit)
+#plot(LL_fit)
+#LL_fit$Pars
+#LL_fit$Pi
+meanlog1<-LL_fit$Pars[[1]]["meanlog"]
+sdlog1<-LL_fit$Pars[[1]]["sdlog"]
+meanlog2<-LL_fit$Pars[[2]]["meanlog"]
+sdlog2<-LL_fit$Pars[[2]]["sdlog"]
+weight1<-LL_fit$Pi[1]
+weight2<-LL_fit$Pi[2]
+```
+
+
+# Fitted Lognormal Lognormal Plot
+
+```{r}
+
+inter_arrival_times <- na.omit(storm_data$Time)
+data <- data.frame(Time = inter_arrival_times)
+
+ggplot(data, aes(x = Time)) +
+  geom_histogram(aes(y = ..density..), bins = 100, color = "black", fill = "gray", alpha = 0.6) +
+  stat_function(
+    fun = function(x) {
+      weight1 * dlnorm(x, meanlog = meanlog1, sdlog = sdlog1) + 
+      weight2 * dlnorm(x, meanlog = meanlog2, sdlog = sdlog2)
+    },
+    color = "red",
+    size = 1
+  ) +
+  labs(x = "Days", y = "Density", title = "") +
+  ylim(0, 0.03) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 15),
+    axis.text = element_text(size = 12),
+    axis.title = element_text(size = 14),
+    panel.grid.major = element_blank(),  
+    panel.grid.minor = element_blank(),  
+    legend.position = "none",            
+    axis.line = element_line(color = "black")  
+  )
+```
+
+```{r}
+
+## One-component models
+
+### Gamma
+G_fit <- ltmm(x, G = 1, distributions = c('gamma'), trunc = NULL)
+#summary(G_fit)
+#plot(G_fit)
+#G_fit$Pars
+
+### Lognormal
+L_fit <- ltmm(x, G = 1, distributions = c('lognormal'), trunc = NULL)
+#summary(L_fit )
+#plot(L_fit )
+#L_fit $Pars
+
+### Weibull
+W_fit <- ltmm(x, G = 1, distributions = c('weibull'), trunc = NULL)
+#summary(W_fit)
+#plot(W_fit)
+#W_fit$Pars
+
+## Two-component models
+
+### Gamma Gamma
+GG_fit <- ltmm(x, G = 2, distributions = c('gamma','gamma'), trunc = NULL)
+#summary(GG_fit )
+#plot(GG_fit )
+#GG_fit $Pars
+
+### Gamma Lognormal
+GL_fit <- ltmm(x, G = 2, distributions = c('gamma','lognormal'), trunc = NULL)
+#summary(GL_fit )
+#plot(GL_fit )
+
+### Gamma Weibull
+GW_fit  <- ltmm(x, G = 2, distributions = c('gamma','weibull'), trunc = NULL)
+#summary(GW_fit )
+#plot(GW_fit )
+#GW_fit $Pars
+### Lognormal Weibull
+LW_fit <- ltmm(x, G = 2, distributions = c('lognormal','weibull'), trunc = NULL)
+#summary(LW_fit)
+#plot(LW_fit)
+#LW_fit$Pars
+
+### Weibull Weibull
+WW_fit <- ltmm(x, G = 2, distributions = c('weibull','weibull'), trunc = NULL)
+#summary(WW_fit )
+#plot(WW_fit )
+#WW_fit $Pars
+
+## Three-component models
+### Gamma Gamma Gamma
+GGG_fit <- ltmm(x, G = 3, distributions = c('gamma','gamma','gamma'), trunc = NULL)
+#summary(GGG_fit)
+#plot(GGG_fit)
+#GGG_fit$Pars
+#GGG_fit$Pi
+
+### Gamma Gamma Lognormal
+GGL_fit <- ltmm(x, G = 3, distributions = c('gamma','gamma','lognormal'), trunc = NULL)
+#summary(GGL_fit)
+#plot(GGL_fit)
+#GGL_fit$Pars
+
+### Gamma Gamma Weibull
+GGW_fit <- ltmm(x, G = 3, distributions = c('gamma','gamma','weibull'), trunc = NULL)
+#summary(GGW_fit )
+#plot(GGW_fit )
+#GGW_fit $Pars
+
+### Gamma Lognormal Lognormal
+GLL_fit  <- ltmm(x, G = 3, distributions = c('gamma','lognormal','lognormal'), trunc = NULL)
+#summary(GLL_fit )
+#plot(GLL_fit )
+
+### Gamma Lognormal Weibull
+GLW_fit  <- ltmm(x, G = 3, distributions = c('gamma','lognormal','weibull'), trunc = NULL)
+#summary(GLW_fit )
+#plot(GLW_fit )
+#GLW_fit$Pars
+
+### Gamma Weibull Weibull
+GWW_fit <- ltmm(x, G = 3, distributions = c('gamma','weibull','weibull'), trunc = NULL)
+#summary(GWW_fit)
+#plot(GWW_fit)
+
+### Lognormal Lognormal Lognormal
+LLL_fit <- ltmm(x, G = 3, distributions = c('lognormal','lognormal','lognormal'), trunc = NULL)
+
+### Lognormal Lognormal Weibull
+LLW_fit <- ltmm(x, G = 3, distributions = c('lognormal','lognormal','weibull'), trunc = NULL)
+#summary(LLW_fit)
+#plot(LLW_fit)
+#LLW_fit$Pars
+
+### Lognormal Weibull Weibull
+LWW_fit <- ltmm(x, G = 3, distributions = c('lognormal','weibull','weibull'), trunc = NULL)
+#summary(LWW_fit )
+#plot(LWW_fit )
+#LWW_fit$Pars
+
+### Weibull Weibull Weibull
+WWW_fit  <- ltmm(x, G = 3, distributions = c('weibull','weibull','weibull'), trunc = NULL)
+#summary(WWW_fit )
+#plot(WWW_fit )
+#WWW_fit $Pars
+```
+## Storms Summary Table
+```{r}
+
+# Create a data frame with the hurricane model results, directly using the $ for extraction
+storm_results <- data.frame(
+  Model = c("G", "L", "W", "GG", "GL", "GW", "LL", "LW", "WW",
+            "GGG", "GGL", "GGW", "GLL", "GLW", "GWW", "LLL", "LLW", "LWW", "WWW"),
+  
+  Component_G1 = c("Gamma", "Lognormal", "Weibull", "Gamma", "Gamma", "Gamma",
+                   "Lognormal", "Lognormal", "Weibull",
+                   "Gamma", "Gamma", "Gamma", "Gamma", "Gamma", "Gamma", 
+                   "Lognormal", "Lognormal", "Lognormal", "Weibull"),
+  
+  Component_G2 = c(NA, NA, NA, "Gamma", "Lognormal", "Weibull",
+                   "Lognormal", "Weibull", "Weibull",
+                   "Gamma", "Gamma", "Gamma", "Lognormal", "Lognormal", "Weibull",
+                   "Lognormal", "Lognormal", "Weibull", "Weibull"),
+  
+  Component_G3 = c(NA, NA, NA, NA, NA, NA,
+                   NA, NA, NA,
+                   "Gamma", "Lognormal", "Weibull", "Lognormal", "Weibull",
+                   "Weibull", "Lognormal", "Weibull", "Weibull", "Weibull"),
+  
+  # Add the NLL, aic, and bic values directly using $
+  NLL = c(G_fit$ll, L_fit$ll, W_fit$ll, 
+          GG_fit$ll, GL_fit$ll, GW_fit$ll, 
+          LL_fit$ll, LW_fit$ll, WW_fit$ll, 
+          GGG_fit$ll, GGL_fit$ll, GGW_fit$ll, 
+          GLL_fit$ll, GLW_fit$ll, GWW_fit$ll, 
+          LLL_fit$ll, LLW_fit$ll, LWW_fit$ll, 
+          WWW_fit$ll),
+  
+ AIC = c(G_fit$aic, L_fit$aic, W_fit$aic, 
+          GG_fit$aic, GL_fit$aic, GW_fit$aic, 
+          LL_fit$aic, LW_fit$aic, WW_fit$aic, 
+          GGG_fit$aic, GGL_fit$aic, GGW_fit$aic, 
+          GLL_fit$aic, GLW_fit$aic, GWW_fit$aic, 
+          LLL_fit$aic, LLW_fit$aic, LWW_fit$aic, 
+          WWW_fit$aic),
+  
+ BIC = c(G_fit$bic, L_fit$bic, W_fit$bic, 
+          GG_fit$bic, GL_fit$bic, GW_fit$bic, 
+          LL_fit$bic, LW_fit$bic, WW_fit$bic, 
+          GGG_fit$bic, GGL_fit$bic, GGW_fit$bic, 
+          GLL_fit$bic, GLW_fit$bic, GWW_fit$bic, 
+          LLL_fit$bic, LLW_fit$bic, LWW_fit$bic, 
+          WWW_fit$bic)
+)
+# Calculate delta_AIC and delta_BIC (difference from best AIC and BIC)
+best_AIC <- min(storm_results$AIC)
+best_BIC <- min(storm_results$BIC)
+
+storm_results$delta_AIC <- storm_results$AIC - best_AIC
+storm_results$delta_BIC <- storm_results$BIC - best_BIC
+
+kable(storm_results, format = "html", 
+      caption = "Summary of Severe Storms Model Fit Results",
+      align = 'c') %>%
+  kable_styling(full_width = F, position = "center")
+# Generate and save the LaTeX table with styling
+kable(storm_results, format = "latex", 
+      caption = "Summary of Severe Storms Model Fit Results",
+      align = 'c') %>%
+  kable_styling(full_width = FALSE, position = "center") %>%
+  save_kable("storm_results_table.tex")
+```
+
+
+
+

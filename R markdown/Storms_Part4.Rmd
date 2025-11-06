@@ -1,0 +1,562 @@
+---
+title: "Severe Storm Analysis Part 4"
+author: "Ilana Vinnik"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, warning=FALSE, message=FALSE}
+library(readr)
+library(fitdistrplus)
+library(nortest)
+library(agop)
+library(grid)
+library(vcd)
+library(EnvStats)
+library(goft)
+library(MASS)
+library(survival)
+library(sn)
+library(stats4)
+library(lmomco)
+library(evd)
+library(fGarch)
+library(evd) 
+library(fExtremes)
+library(data.table)
+library(ggplot2)
+library(dplyr)
+library(lubridate)
+library(maps)
+library(ggimage)
+library(png)
+library(ggrepel)
+library(tm)
+library(knitr)
+library(kableExtra)
+library(fitdistrplus)
+```
+
+```{r}
+#Change path here
+file_path <- "~/Desktop/Work in R/events-US-1980-2024.csv"
+storm_data <- fread(file_path, sep = ",", fill = TRUE, header = TRUE, skip = 2)
+
+```
+
+
+```{r}
+
+storm_data$Year <- as.numeric(substr(storm_data$`Begin Date`, 1, 4))
+
+storm_data$`Begin Date` <- as.Date(as.character(storm_data$`Begin Date`), format = "%Y%m%d")
+storm_data$`End Date` <- as.Date(as.character(storm_data$`End Date`), format = "%Y%m%d")
+
+# Calculate the inter-event duration
+storm_data <- storm_data[order(`Begin Date`)]  # Sort by Begin Date
+storm_data[, `Time` := c(NA, as.numeric(difftime(`Begin Date`[-1], `End Date`[-.N], units = "days") + 1))]
+print(storm_data[, .(Name, `Begin Date`, `End Date`, `Time`)])
+
+```
+
+
+
+# Histograms with distributions its the plots in appendix
+
+```{r}
+
+
+inter_arrival_times <- na.omit(storm_data$Time)
+inter_arrival_df <- data.frame(Time = inter_arrival_times)
+lambda <- 1 / mean(inter_arrival_times)
+ggplot(inter_arrival_df, aes(x = Time)) +
+  geom_histogram(aes(y = ..density.., fill = "Histogram"), 
+                 bins = 100, color = "black", alpha = 0.6) +  
+  stat_function(fun = dexp, args = list(rate = lambda), aes(color = "Exponential Fit"), size = 1.2) + 
+  scale_fill_manual(name = "", values = c("Histogram" = "gray")) + 
+  scale_color_manual(name = "", values = c("Exponential Fit" = "blue")) +
+  scale_y_continuous(breaks = seq(0, 0.04, by = 0.005), limits = c(0, 0.04)) + 
+  # Axis labels
+  labs(
+    x = "Interarrival Time (days)",  # X-axis label
+    y = "Density"  # Y-axis label
+  ) +
+  # Theme customization
+  theme_classic(base_size = 15) +  # Use theme_classic for a clean design
+  theme(
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 12, color = "black"),
+    axis.title.x = element_text(size = 12, margin = margin(t = 10)),  # Adjusted size
+    axis.title.y = element_text(size = 12, margin = margin(r = 10)),  # Adjusted size
+    plot.title = element_blank(),  # No title
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black"),
+    panel.grid = element_blank(),  # Remove all grid lines
+    panel.border = element_blank(),  # Remove border for a clean look
+    legend.position = "bottom",  # Place legend at the bottom for better readability
+    legend.key = element_blank(),  # Remove the box around the legend keys
+    legend.text = element_text(size = 12)  # Adjust legend text size for clarity
+  )
+
+```
+
+```{r}
+
+mean_time <- mean(inter_arrival_times)
+var_time <- var(inter_arrival_times)
+
+alpha <- mean_time^2 / var_time  # Shape parameter
+beta <- mean_time / var_time     # Rate parameter
+
+ggplot(inter_arrival_df, aes(x = Time)) +
+  geom_histogram(aes(y = ..density.., fill = "Histogram"), 
+                 bins = 100, color = "black", alpha = 0.6) +  
+  # Adding the fitted Gamma distribution line
+  stat_function(fun = dgamma, args = list(shape = alpha, rate = beta), 
+                aes(color = "Gamma Fit"), size = 1.2) + 
+  # Customizing legend for histogram and Gamma fit
+  scale_fill_manual(name = "", values = c("Histogram" = "gray")) + 
+  scale_y_continuous(breaks = seq(0, 0.025, by = 0.005)) + 
+  scale_color_manual(name = "", values = c("Gamma Fit" = "red")) +
+  # Add more ticks to y-axis
+  scale_y_continuous(breaks = seq(0, 0.04, by = 0.005)) + 
+  # Axis labels
+  labs(
+    x = "Interarrival Time (days)",  # X-axis label
+    y = "Density"  # Y-axis label
+  ) +
+  # Theme customization
+  theme_classic(base_size = 15) +  
+  theme(
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 12, color = "black"),
+    axis.title.x = element_text(size = 12, margin = margin(t = 10)),  
+    axis.title.y = element_text(size = 12, margin = margin(r = 10)),  
+    plot.title = element_blank(),  
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black"),
+    panel.grid = element_blank(), 
+    panel.border = element_blank(),  
+    legend.position = "bottom",  
+    legend.key = element_blank(),  
+    legend.text = element_text(size = 12) 
+  )
+
+```
+
+
+
+
+```{r}
+inter_arrival_times <- inter_arrival_times[inter_arrival_times > 0]
+lognormal_fit <- fitdistr(inter_arrival_times, densfun = "lognormal")
+meanlog <- lognormal_fit$estimate["meanlog"]
+sdlog <- lognormal_fit$estimate["sdlog"]
+lognormal_density <- function(x) dlnorm(x, meanlog = meanlog, sdlog = sdlog)
+ggplot(inter_arrival_df, aes(x = Time)) +
+  # Plotting the histogram
+  geom_histogram(aes(y = ..density.., fill = "Histogram"), 
+                 bins = 100, color = "black", alpha = 0.6) +
+  # Adding the fitted Lognormal density line
+  stat_function(fun = lognormal_density, aes(color = "Lognormal Fit"), size = 1.2) +
+  # Customizing legend and colors
+  scale_fill_manual(name = "", values = c("Histogram" = "gray")) +
+  scale_color_manual(name = "", values = c("Lognormal Fit" = "purple")) +
+  # Add y-axis ticks and set limits
+  scale_y_continuous(breaks = seq(0, 0.04, by = 0.005), limits = c(0, 0.04)) +
+  # Axis labels
+  labs(
+    x = "Interarrival Time (days)",  # X-axis label
+    y = "Density"  # Y-axis label
+  ) +
+  # Theme customization
+  theme_classic(base_size = 15) +
+  theme(
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 12, color = "black"),
+    axis.title.x = element_text(size = 12, margin = margin(t = 10)),
+    axis.title.y = element_text(size = 12, margin = margin(r = 10)),
+    plot.title = element_blank(),
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black"),
+    panel.grid = element_blank(),
+    panel.border = element_blank(),
+    legend.position = "bottom",
+    legend.key = element_blank(),
+    legend.text = element_text(size = 12)
+  )
+```
+
+```{r}
+# Ensure inter_arrival_times contains only positive values
+inter_arrival_times <- inter_arrival_times[inter_arrival_times > 0]
+
+# Fit Weibull distribution
+weibull_fit <- fitdistr(inter_arrival_times, densfun = "weibull")
+shape <- weibull_fit$estimate["shape"]
+scale <- weibull_fit$estimate["scale"]
+
+# Define Weibull density function explicitly using the shape and scale
+weibull_density <- function(x) {
+  dweibull(x, shape = shape, scale = scale)
+}
+
+# Generate the plot
+ggplot(inter_arrival_df, aes(x = Time)) +
+  # Plotting the histogram
+  geom_histogram(aes(y = ..density.., fill = "Histogram"), 
+                 bins = 100, color = "black", alpha = 0.6) +
+  # Adding the fitted Weibull density line
+  stat_function(fun = weibull_density, aes(color = "Weibull Fit"), size = 1.2) +
+  # Customizing legend and colors
+  scale_fill_manual(name = "", values = c("Histogram" = "gray")) +
+  scale_color_manual(name = "", values = c("Weibull Fit" = "green")) +
+  # Add y-axis ticks and set limits
+  scale_y_continuous(breaks = seq(0, 0.04, by = 0.005), limits = c(0, 0.04)) +
+  # Axis labels
+  labs(
+    x = "Interarrival Time (days)",  # X-axis label
+    y = "Density"  # Y-axis label
+  ) +
+  # Theme customization
+  theme_classic(base_size = 15) +
+  theme(
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 12, color = "black"),
+    axis.title.x = element_text(size = 12, margin = margin(t = 10)),
+    axis.title.y = element_text(size = 12, margin = margin(r = 10)),
+    plot.title = element_blank(),
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black"),
+    panel.grid = element_blank(),
+    panel.border = element_blank(),
+    legend.position = "bottom",
+    legend.key = element_blank(),
+    legend.text = element_text(size = 12)
+  )
+
+
+```
+
+```{r}
+gumbel_log_likelihood <- function(params, data) {
+  location <- params[1]
+  scale <- params[2]
+  z <- (data - location) / scale
+  -sum(-z - exp(-z) - log(scale))  
+}
+
+# Initial parameter estimates
+initial_params <- c(mean(inter_arrival_times), sd(inter_arrival_times))
+
+# Optimize the parameters
+fit <- optim(
+  par = initial_params,
+  fn = gumbel_log_likelihood,
+  data = inter_arrival_times,
+  method = "L-BFGS-B",
+  lower = c(-Inf, 0.01)  # Scale must be positive
+)
+
+# Extract fitted parameters
+location <- fit$par[1]
+scale <- fit$par[2]
+
+
+cat("Estimated Location (μ):", location, "\n")
+cat("Estimated Scale (β):", scale, "\n")
+
+# Plot the histogram with fitted Gumbel PDF
+gumbel_density <- function(x) {
+  z <- (x - location) / scale
+  (1 / scale) * exp(-(z + exp(-z)))
+}
+
+ggplot(data.frame(Time = inter_arrival_times), aes(x = Time)) +
+  # Histogram
+  geom_histogram(aes(y = ..density.., fill = "Histogram"), bins = 100, color = "black", alpha = 0.6) +
+  # Fitted Gumbel PDF
+  stat_function(fun = gumbel_density, aes(color = "Gumbel Fit"), size = 1.2) +
+  scale_fill_manual(name = "", values = c("Histogram" = "gray")) +
+  scale_color_manual(name = "", values = c("Gumbel Fit" = "orange")) +
+  labs(
+    x = "Interarrival Time (days)",
+    y = "Density"
+  ) +
+  scale_y_continuous(breaks = seq(0, 0.04, by = 0.005), limits = c(0, 0.04)) +
+  theme_classic(base_size = 15) +
+  theme(
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 12, color = "black"),
+    axis.title.x = element_text(size = 12, margin = margin(t = 10)),
+    axis.title.y = element_text(size = 12, margin = margin(r = 10)),
+    plot.title = element_blank(),
+    legend.position = "bottom"
+  )
+
+```
+
+```{r}
+
+shape <- -0.1  
+scale <- 30   
+
+gpd_density <- function(x) {
+  if (shape == 0) {
+    dexp(x, rate = 1 / scale)  
+  } else {
+    (1 / scale) * (1 + shape * x / scale)^(-(1 / shape) - 1)
+  }
+}
+
+inter_arrival_df <- data.frame(Time = inter_arrival_times)
+
+
+ggplot(inter_arrival_df, aes(x = Time)) +
+
+  geom_histogram(aes(y = ..density.., fill = "Histogram"), bins = 100, color = "black", alpha = 0.6) +
+
+  stat_function(fun = gpd_density, aes(color = "GPD Fit"), size = 1.2) +
+  scale_fill_manual(name = "", values = c("Histogram" = "gray")) +
+  scale_color_manual(name = "", values = c("GPD Fit" = "yellow")) +
+
+  scale_y_continuous(breaks = seq(0, 0.04, by = 0.005), limits = c(0, 0.04)) +
+  labs(
+    x = "Interarrival Time (days)",  # X-axis label
+    y = "Density"  # Y-axis label
+  ) +
+  # Theme customization
+  theme_classic(base_size = 15) +
+  theme(
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 12, color = "black"),
+    axis.title.x = element_text(size = 12, margin = margin(t = 10)),
+    axis.title.y = element_text(size = 12, margin = margin(r = 10)),
+    plot.title = element_blank(),
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black"),
+    panel.grid = element_blank(),
+    panel.border = element_blank(),
+    legend.position = "bottom",
+    legend.key = element_blank(),
+    legend.text = element_text(size = 12)
+  )
+```
+
+
+
+
+```{r}
+sigma <- sqrt(mean(inter_arrival_times^2) / 2)
+inter_arrival_df <- data.frame(Time = inter_arrival_times)
+rayleigh_density <- function(x) (x / sigma^2) * exp(-x^2 / (2 * sigma^2))
+ggplot(inter_arrival_df, aes(x = Time)) +
+  geom_histogram(aes(y = ..density.., fill = "Histogram"), 
+                 bins = 100, color = "black", alpha = 0.6) +
+  stat_function(fun = rayleigh_density, aes(color = "Rayleigh Fit"), size = 1.2) +
+  scale_fill_manual(name = "", values = c("Histogram" = "gray")) +
+  scale_color_manual(name = "", values = c("Rayleigh Fit" = "pink")) +
+  scale_y_continuous(breaks = seq(0, 0.04, by = 0.005), limits = c(0, 0.04)) +
+  labs(
+    x = "Interarrival Time (days)",  
+    y = "Density"  # Y-axis label
+  ) +
+  theme_classic(base_size = 15) +
+  theme(
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 12, color = "black"),
+    axis.title.x = element_text(size = 12, margin = margin(t = 10)),
+    axis.title.y = element_text(size = 12, margin = margin(r = 10)),
+    plot.title = element_blank(),
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black"),
+    panel.grid = element_blank(),
+    panel.border = element_blank(),
+    legend.position = "bottom",
+    legend.key = element_blank(),
+    legend.text = element_text(size = 12)
+  )
+```
+
+
+
+# Goodness of fit tests
+```{r}
+
+# Perform the chi-squared goodness-of-fit test for Exponential distribution
+exp_allstorms_chisq <- gofTest(inter_arrival_times, test = "chisq", distribution = "exp")
+print(exp_allstorms_chisq)
+
+# Perform the Anderson-Darling goodness-of-fit test for Exponential distribution
+exp_allstorms_ad <- gofTest(inter_arrival_times, test = "ad", distribution = "exp")
+print(exp_allstorms_ad)
+
+# Perform the chi-squared goodness-of-fit test for Gamma distribution
+gamma_allstorms_chisq <- gofTest(inter_arrival_times, test = "chisq", distribution = "gamma")
+print(gamma_allstorms_chisq)
+
+# Perform the Anderson-Darling goodness-of-fit test for Gamma distribution
+gamma_allstorms_ad <- gofTest(inter_arrival_times, test = "ad", distribution = "gamma")
+print(gamma_allstorms_ad)
+
+# Weibull Distribution
+
+# Perform the chi-squared goodness-of-fit test for Weibull distribution
+weibull_allstorms_chisq <- gofTest(inter_arrival_times, test = "chisq", distribution = "weibull")
+print(weibull_allstorms_chisq)
+
+data<-inter_arrival_times
+# Perform the Anderson-Darling goodness-of-fit test for Weibull distribution
+weibull_allstorms_ad <- gofTest(data, test = "ad", distribution = "weibull")
+print(weibull_allstorms_ad)
+
+# Perform the chi-squared goodness-of-fit test for Lognormal distribution
+lnorm_allstorms_chisq <- gofTest(data, test = "chisq", distribution = "lnorm")
+print(lnorm_allstorms_chisq)
+
+# Perform the Anderson-Darling goodness-of-fit test for Lognormal distribution
+lnorm_allstorms_ad <- gofTest(data, test = "ad", distribution = "lnorm")
+print(lnorm_allstorms_ad)
+
+# Pareto Distribution
+pareto_allstorms_chisq <- gofTest(data, test = "chisq", distribution = "pareto")
+print(pareto_allstorms_chisq)
+
+pareto_allstorms_ad <- gofTest(data, test = "ad", distribution = "pareto")
+print(pareto_allstorms_ad)
+
+
+```
+
+```{r}
+anderson_darling_gumbel <- function(data, location, scale) {
+  n <- length(data)
+  u <- pgumbel(data, loc = location, scale = scale)
+  u <- pmax(pmin(u, 1 - 1e-10), 1e-10)
+  u <- sort(u)
+  ad_statistic <- -n - (1/n) * sum((2 * (1:n) - 1) * (log(u) + log(1 - rev(u))))
+  if (n <= 25) {
+    ad_statistic <- ad_statistic * (1 + 0.75/n + 2.25/(n^2))
+  }
+  
+  return(ad_statistic)
+}
+
+ad_gumbel_stat <- anderson_darling_gumbel(inter_arrival_times, location, scale)
+cat("Anderson-Darling statistic for Gumbel Distribution:", ad_gumbel_stat, "\n")
+
+bootstrap_ad_gumbel <- function(data, location, scale, num_samples = 1000) {
+  n <- length(data)
+  ad_stats <- numeric(num_samples)
+  
+  for (i in 1:num_samples) {
+    bootstrap_sample <- rgumbel(n, loc = location, scale = scale)
+    
+    ad_stats[i] <- anderson_darling_gumbel(bootstrap_sample, location, scale)
+  }
+  
+  return(ad_stats)
+}
+
+num_bootstrap_samples <- 1000
+bootstrap_ad_stats <- bootstrap_ad_gumbel(inter_arrival_times, location, scale, num_bootstrap_samples)
+p_value <- mean(bootstrap_ad_stats >= ad_gumbel_stat)
+cat("p-value for Anderson-Darling test statistic for Gumbel Distribution:", p_value, "\n")
+num_bins <- 10
+
+bins <- quantile(inter_arrival_times, probs = seq(0, 1, length.out = num_bins + 1))
+observed_freq <- hist(inter_arrival_times, breaks = bins, plot = FALSE)$counts
+expected_probs <- diff(pgumbel(bins, loc = location, scale = scale))
+expected_freq <- expected_probs * length(inter_arrival_times)
+expected_freq <- expected_freq / sum(expected_freq) * sum(observed_freq)
+if (all(expected_freq >= 5)) {
+  gumbel_chisq <- chisq.test(observed_freq, p = expected_freq, rescale.p = TRUE)
+  print(gumbel_chisq)
+  
+  cat("p-value for Chi-square test for Gumbel Distribution:", gumbel_chisq$p.value, "\n")
+} else {
+  cat("Some expected frequencies are below 5. Consider reducing the number of bins.\n")
+}
+
+num_bins <- 5
+bins <- quantile(inter_arrival_times, probs = seq(0, 1, length.out = num_bins + 1))
+observed_freq <- hist(inter_arrival_times, breaks = bins, plot = FALSE)$counts
+expected_probs <- diff(pgumbel(bins, loc = location, scale = scale))
+expected_freq <- expected_probs * length(inter_arrival_times)
+expected_freq <- expected_freq / sum(expected_freq) * sum(observed_freq)
+if (all(expected_freq >= 5)) {
+    gumbel_chisq <- chisq.test(observed_freq, p = expected_freq, rescale.p = TRUE)
+    print(gumbel_chisq)
+    
+    cat("p-value for Chi-square test for Gumbel Distribution:", gumbel_chisq$p.value, "\n")
+} else {
+    cat("Some expected frequencies are below 5. Consider reducing the number of bins.\n")
+}
+```
+
+```{r}
+
+inter_arrival_times <- na.omit(storm_data$Time)
+
+
+sigma <- sqrt(mean(inter_arrival_times^2) / 2)
+
+
+anderson_darling_rayleigh <- function(data, sigma) {
+  n <- length(data)
+  
+  
+  rayleigh_cdf <- function(x) 1 - exp(-x^2 / (2 * sigma^2))
+  u <- rayleigh_cdf(data)
+  
+ 
+  u <- pmax(pmin(u, 1 - 1e-10), 1e-10)
+
+  u <- sort(u)
+  
+ 
+  ad_statistic <- -n - (1/n) * sum((2 * (1:n) - 1) * (log(u) + log(1 - rev(u))))
+  
+  return(ad_statistic)
+}
+
+ad_rayleigh_stat <- anderson_darling_rayleigh(inter_arrival_times, sigma)
+cat("Anderson-Darling statistic for Rayleigh Distribution:", ad_rayleigh_stat, "\n")
+
+bootstrap_ad_rayleigh <- function(data, sigma, num_samples = 1000) {
+  n <- length(data)
+  ad_stats <- numeric(num_samples)
+  
+  for (i in 1:num_samples) {
+
+    bootstrap_sample <- sqrt(-2 * sigma^2 * log(runif(n)))
+    
+   
+    ad_stats[i] <- anderson_darling_rayleigh(bootstrap_sample, sigma)
+  }
+  
+  return(ad_stats)
+}
+
+# Generate the bootstrap distribution of AD statistics
+num_bootstrap_samples <- 1000
+bootstrap_ad_stats <- bootstrap_ad_rayleigh(inter_arrival_times, sigma, num_bootstrap_samples)
+p_value_ad <- mean(bootstrap_ad_stats >= ad_rayleigh_stat)
+cat("p-value for Anderson-Darling test statistic for Rayleigh Distribution:", p_value_ad, "\n")
+breaks <- seq(0, max(inter_arrival_times), length.out = 10)  # Adjust the number of bins as needed
+observed_freq <- hist(inter_arrival_times, breaks = breaks, plot = FALSE)$counts
+expected_probs <- diff(pweibull(breaks^2 / (2 * sigma^2), shape = 1, scale = sqrt(2 * sigma^2)))
+expected_freq <- sum(observed_freq) * expected_probs
+chi_square_stat <- sum((observed_freq - expected_freq)^2 / expected_freq)
+df <- length(breaks) - 1 - 1
+
+p_value_chi_square <- 1 - pchisq(chi_square_stat, df)
+
+cat("Chi-square statistic for Rayleigh Distribution:", chi_square_stat, "\n")
+cat("p-value for Chi-square test:", p_value_chi_square, "\n")
+
+```
+
